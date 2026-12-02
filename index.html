@@ -516,7 +516,7 @@
       <div class="card">
         <div class="card-h"><span class="card-t">Mes por mes</span><span class="pill" id="mes-pill">Contabilidad</span></div>
         <div class="tbl-wrap"><table>
-          <thead><tr><th>Mes</th><th style="text-align:right">Ingresos</th><th style="text-align:right">Egresos</th><th style="text-align:right">Resultado</th><th style="text-align:right">Facturado (CFDI)</th><th style="text-align:right">Recibido (CFDI)</th></tr></thead>
+          <thead><tr><th>Mes</th><th style="text-align:right">Ingresos</th><th style="text-align:right">Egresos</th><th style="text-align:right">Resultado</th><th style="text-align:right">Facturado (CFDI, con IVA)</th><th style="text-align:right">Recibido (CFDI, con IVA)</th></tr></thead>
           <tbody id="mes-body"></tbody>
         </table></div>
       </div>
@@ -667,9 +667,9 @@
               <div class="info-cell"><div class="info-k">Régimen</div><div class="info-v" id="sat-reg">—</div></div>
               <div class="info-cell"><div class="info-k">Estatus</div><div class="info-v" id="sat-est">—</div></div>
               <div class="info-cell"><div class="info-k">Correo de contacto</div><div class="info-v" id="sat-mail">—</div></div>
-              <div class="info-cell"><div class="info-k">Alta en el portal</div><div class="info-v" id="sat-alta">—</div></div>
+              <div class="info-cell"><div class="info-k">Cliente desde</div><div class="info-v" id="sat-alta">—</div></div>
             </div>
-            <div class="note" style="margin-top:15px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01" stroke-linecap="round"/></svg> El domicilio fiscal y la Constancia se conectarán cuando enlacemos el expediente del SAT.</div>
+            <div class="note" style="margin-top:15px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01" stroke-linecap="round"/></svg> Tu Constancia de situación fiscal y tus Opiniones de cumplimiento están en <a href="#" onclick="go('documentos');return false" style="color:var(--green-d);font-weight:600">Expediente Fiscal</a>.</div>
           </div>
         </div>
         <div class="card">
@@ -888,15 +888,23 @@ async function cargaER(c){
   const egrAcum = r => (N(r.gastos_acum)||0) + (N(r.costos_acum)||0) + (N(r.financieros_acum)||0);
   const egrMes  = r => (N(r.gastos_mes)||0) + (N(r.costos_mes)||0) + (N(r.financieros_mes)||0);
   if (ult) {
+    // Ejercicio = suma de los movimientos del mes del año en curso. No se usa el acumulado de la balanza
+    // porque arrastra el resultado del ejercicio anterior cuando no se ha hecho el cierre anual.
+    const anio = String(ult.periodo).slice(0,4);
+    const delAnio = ER.filter(r => String(r.periodo).slice(0,4) === anio && String(r.periodo) <= String(ult.periodo));
+    const ingY = delAnio.reduce((s, r) => s + (N(r.ingresos_mes)||0), 0);
+    const egrY = delAnio.reduce((s, r) => s + egrMes(r), 0);
+    const resY = ingY - egrY;
+    ult.__resY = resY;
     const al = 'Al cierre de ' + periodoLargo(ult.periodo);
-    $('k-ing').textContent = $('f-ing').textContent = K(N(ult.ingresos_acum));
-    $('k-egr').textContent = $('f-egr').textContent = K(egrAcum(ult));
-    $('k-res').textContent = $('f-res').textContent = K(N(ult.utilidad_acum));
+    $('k-ing').textContent = $('f-ing').textContent = K(ingY);
+    $('k-egr').textContent = $('f-egr').textContent = K(egrY);
+    $('k-res').textContent = $('f-res').textContent = K(resY);
     $('k-ing-d').textContent = $('f-ing-d').textContent = al;
     $('k-egr-d').textContent = $('f-egr-d').textContent = al;
-    const mg = ult.margen_pct_acum !== null && ult.margen_pct_acum !== undefined ? 'Margen ' + Number(ult.margen_pct_acum).toFixed(1) + '% · ' : '';
+    const mg = ingY ? 'Margen ' + (resY / ingY * 100).toFixed(1) + '% · ' : '';
     $('k-res-d').textContent = $('f-res-d').textContent = mg + al;
-    ['k-res-d','f-res-d'].forEach(id => $(id).className = 'kpi-delta ' + (N(ult.utilidad_acum) >= 0 ? 'up' : 'down'));
+    ['k-res-d','f-res-d'].forEach(id => $(id).className = 'kpi-delta ' + (ult.__resY >= 0 ? 'up' : 'down'));
     ['k-ing-d','k-egr-d','f-ing-d','f-egr-d'].forEach(id => $(id).className = 'kpi-delta');
     $('resumen-sub').textContent = 'Cifras contables del ejercicio ' + String(ult.periodo).slice(0,4) +
       ', al cierre de ' + periodoLargo(ult.periodo) + ' (último mes contabilizado).';
@@ -961,12 +969,13 @@ async function cargaFlujo(c){
   if (!rows.length) { vacio(b, 'Sin movimientos bancarios cargados.'); $('mov-pill').textContent = '—';
     ['b-ent','b-sal'].forEach(id => $(id).textContent = '—'); ['b-ent-d','b-sal-d'].forEach(id => $(id).textContent = ''); return; }
   const mUlt = String(ultMov).slice(0,7), delMes = rows.filter(r => String(r.fecha).slice(0,7) === mUlt);
-  $('b-ent').textContent = K(delMes.reduce((a,r) => a + (N(r.abono)||0), 0));
-  $('b-sal').textContent = K(delMes.reduce((a,r) => a + (N(r.cargo)||0), 0));
+  // Cuenta de bancos (activo): cargo/Debe = entra dinero; abono/Haber = sale dinero
+  $('b-ent').textContent = K(delMes.reduce((a,r) => a + (N(r.cargo)||0), 0));
+  $('b-sal').textContent = K(delMes.reduce((a,r) => a + (N(r.abono)||0), 0));
   $('b-ent-d').textContent = $('b-sal-d').textContent = periodoLargo(mUlt + '-01') + ' · ' + delMes.length + ' movimientos';
   $('mov-pill').textContent = 'Últimos ' + rows.length;
   b.innerHTML = rows.map(r => {
-    const entra = N(r.abono) > 0, monto = entra ? N(r.abono) : -(N(r.cargo) || 0);
+    const entra = N(r.cargo) > 0, monto = entra ? N(r.cargo) : -(N(r.abono) || 0);
     return '<tr><td class="tnum">' + fecha(r.fecha) + '</td>' +
       '<td class="t-strong">' + esc(r.descripcion || r.tercero || '—') + '</td>' +
       '<td><span class="badge ' + (entra ? 'b-ok' : 'b-red') + '">' + (entra ? 'Entrada' : 'Salida') + '</span></td>' +
@@ -1137,14 +1146,21 @@ async function cargaImpuestos(c){
   $('t-ret').textContent = MXN(sum('ret_isr') + sum('ret_iva'));
   $('t-tot').textContent = K(sum('importe_total'));
 
-  const hoy = new Date().toISOString().slice(0,10);
-  // fecha límite: la registrada o, si no hay, el día 17 del mes siguiente al periodo
-  rows.forEach(r => { if (!r.fecha_limite && r.periodo) { const d = new Date(String(r.periodo).slice(0,7) + '-01T12:00:00');
-    d.setMonth(d.getMonth() + 1); r.fecha_limite = d.toISOString().slice(0,8) + '17'; } });
-  let prox = rows.filter(r => r.fecha_limite >= hoy && !r.pagada).sort((a,b) => a.fecha_limite < b.fecha_limite ? -1 : 1)[0];
-  if (!prox) { const d = new Date(); const per = new Date(d.getFullYear(), d.getMonth() - (d.getDate() > 17 ? 0 : 1), 1);
-    const lim = new Date(per.getFullYear(), per.getMonth() + 1, 17);
-    prox = { periodo: per.toISOString().slice(0,10), fecha_limite: lim.toISOString().slice(0,10), isr:null, iva_causado:null, importe_total:null }; }
+  const _h = new Date(), hoy = _h.getFullYear() + '-' + String(_h.getMonth()+1).padStart(2,'0') + '-' + String(_h.getDate()).padStart(2,'0');
+  // Fecha límite: día 17 del mes siguiente al periodo (fechas locales, sin pasar por UTC)
+  const ymd = (y, m, d) => y + '-' + String(m).padStart(2,'0') + '-' + String(d).padStart(2,'0');
+  const limite = per => { const y = +String(per).slice(0,4), m = +String(per).slice(5,7);
+    return m === 12 ? ymd(y + 1, 1, 17) : ymd(y, m + 1, 17); };
+  rows.forEach(r => { if (r.periodo) r.fecha_limite = limite(r.periodo); });
+  // Próximo vencimiento: el primer mes sin acuse presentado cuya fecha límite no ha pasado
+  let prox = rows.filter(r => r.fecha_limite >= hoy && !r.presentada && !r.pagada).sort((a,b) => a.fecha_limite < b.fecha_limite ? -1 : 1)[0];
+  if (!prox) { const d = new Date(); let y = d.getFullYear(), m = d.getMonth() + 1;   // m = mes actual 1-12
+    if (d.getDate() <= 17) { m -= 1; if (m === 0) { m = 12; y -= 1; } }               // aún vence el del mes anterior
+    const per = ymd(y, m, 1);
+    const yaPresentado = rows.some(r => String(r.periodo).slice(0,7) === per.slice(0,7) && r.presentada);
+    let py = y, pm = m; if (yaPresentado) { pm += 1; if (pm === 13) { pm = 1; py += 1; } }
+    const p2 = ymd(py, pm, 1);
+    prox = { periodo: p2, fecha_limite: limite(p2), isr:null, iva_causado:null, importe_total:null }; }
   if (prox) {
     const dias = Math.max(0, Math.ceil((new Date(prox.fecha_limite) - new Date(hoy)) / 86400000));
     const txt = 'Declaración mensual de ' + periodoLargo(prox.periodo);
@@ -1271,8 +1287,12 @@ async function cargaBalanza(c){
     .select('periodo,no_cuenta,nombre_cuenta,nivel,saldo_inicial,debe,haber,saldo_final')
     .eq('client_id', c.client_id).order('periodo', {ascending:false}).limit(5000);
   BZ = data || [];
-  const pers = [...new Set(BZ.map(r => String(r.periodo).slice(0,10)))];
-  $('bz-per').innerHTML = pers.map(p => '<option value="' + p + '">' + periodoLargo(p) + (p.slice(8,10) !== '01' ? ' (' + p.slice(8,10) + ')' : '') + '</option>').join('');
+  // Un periodo por mes (el del día 01 si existe); por defecto, el último mes con movimientos
+  const todos = [...new Set(BZ.map(r => String(r.periodo).slice(0,10)))];
+  const pers = todos.filter(p => p.slice(8,10) === '01' || !todos.includes(p.slice(0,8) + '01'));
+  const conMov = pers.find(p => BZ.some(r => String(r.periodo).slice(0,10) === p && ((N(r.debe)||0) || (N(r.haber)||0))));
+  $('bz-per').innerHTML = pers.map(p => '<option value="' + p + '">' + periodoLargo(p) + '</option>').join('');
+  if (conMov) $('bz-per').value = conMov;
   renderBalanza();
 }
 function filasBalanza(){
@@ -1381,9 +1401,12 @@ async function cargaSAT(c){
   if (!data) return;
   $('sat-nom').textContent = data.name || '—';
   $('sat-rfc').textContent = data.rfc || '—';
-  $('sat-reg').textContent = data.regime || (data.rfc && data.rfc.length === 12 ? 'Persona moral' : 'Persona física');
-  $('sat-est').innerHTML = '<span class="badge ' + (data.client_status === 'active' || !data.client_status ? 'b-ok' : 'b-gray') + '">' +
-    esc(data.client_status || 'Activo') + '</span>';
+  const REG = { persona_moral:'Persona moral', persona_fisica:'Persona física', resico:'Régimen Simplificado de Confianza (RESICO)',
+    actividad_empresarial:'Actividades empresariales y profesionales', arrendamiento:'Arrendamiento', sueldos:'Sueldos y salarios' };
+  const EST = { active:'Activo', activo:'Activo', inactive:'Inactivo', inactivo:'Inactivo', suspended:'Suspendido', suspendido:'Suspendido' };
+  $('sat-reg').textContent = REG[data.regime] || data.regime || (data.rfc && data.rfc.length === 12 ? 'Persona moral' : 'Persona física');
+  const est = String(data.client_status || 'activo').toLowerCase();
+  $('sat-est').innerHTML = '<span class="badge ' + (/^activ/.test(est) ? 'b-ok' : 'b-gray') + '">' + esc(EST[est] || data.client_status) + '</span>';
   $('sat-mail').textContent = data.contact_email || '—';
   $('sat-alta').textContent = data.start_date ? fecha(data.start_date) : '—';
   $('sat-pill').textContent = data.rfc && data.rfc.length === 12 ? 'Persona moral' : 'Persona física';
